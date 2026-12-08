@@ -16,6 +16,8 @@ use std::{thread, time};
 use std::process;
 use fs4::FileExt;
 
+use std::io::Write;
+
 use nix::unistd::gettid;
 
 use std::str;
@@ -316,15 +318,38 @@ impl QemuProcess {
         });
     }
 
-    fn output_hprintf(hprintf_file: &mut Option<File>, msg: &str){
-        match hprintf_file {
-            Some(ref mut f) => {
-                f.write_fmt(format_args!("{}", msg)).unwrap();
-            },
-            None => {
-                print!("{}", msg);
+// Never kill the fuzzer over a log line: retry while the terminal is busy,
+    // drop the message after ~1 s or on any other error.
+    fn write_retry<W: Write>(w: &mut W, mut buf: &[u8]) {
+        let mut waits = 0;
+        while !buf.is_empty() {
+            match w.write(buf) {
+                Ok(0) => return,
+                Ok(n) => { buf = &buf[n..]; waits = 0; }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock
+                       || e.kind() == std::io::ErrorKind::Interrupted => {
+                    waits += 1;
+                    if waits > 1000 { return; }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                Err(_) => return,
             }
         }
+    }
+
+    fn output_hprintf(hprintf_file: &mut Option<File>, msg: &str){
+        match hprintf_file {
+            Some(ref mut f) => Self::write_retry(f, msg.as_bytes()),
+            None => Self::write_retry(&mut std::io::stdout(), msg.as_bytes()),
+        }
+    }
+
+    pub fn set_hprintf_fd(&mut self, fd: i32){
+        // Work on our own copy of the fd: the caller keeps ownership of `fd`,
+        // so dropping this process no longer closes the caller's stderr.
+        let borrowed = unsafe { File::from_raw_fd(fd) };
+        self.hprintf_file = borrowed.try_clone().ok();
+        let _ = borrowed.into_raw_fd();   // give the fd back without closing it
     }
 
     pub fn aux_buffer(&self) -> &AuxBuffer{
@@ -333,10 +358,6 @@ impl QemuProcess {
 
     pub fn aux_buffer_mut(&mut self) -> &mut AuxBuffer{
         &mut self.aux
-    }
-
-    pub fn set_hprintf_fd(&mut self, fd: i32){
-        self.hprintf_file = unsafe { Some(File::from_raw_fd(fd)) };
     }
 
     pub fn send_payload(&mut self) -> io::Result<()>{

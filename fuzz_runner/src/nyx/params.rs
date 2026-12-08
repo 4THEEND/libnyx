@@ -119,7 +119,7 @@ impl QemuParams {
         cmd.push("kAFL64-v1".to_string());
 
         cmd.push("-cpu".to_string());
-        cmd.push("kAFL64-Hypervisor-v2".to_string());
+        cmd.push("kAFL64-Hypervisor-v1".to_string());
 
 
         if fuzzer_config.runtime.reuse_root_snapshot_path().is_some() {
@@ -153,7 +153,7 @@ impl QemuParams {
                             if x.presnapshot.is_empty() {
                                 cmd.push(format!("path={}/snapshot/,load=off,skip_serialization=on", workdir));
                             } else {
-                                cmd.push(format!("path={}/snapshot/,load=off,pre_path={},skip_serialization=on", workdir, x.presnapshot));
+                                cmd.push(format!("path={}/snapshot/,load=on,skip_serialization=on", workdir));
                             }
                         },
                         QemuNyxRole::Parent => {
